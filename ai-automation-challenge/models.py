@@ -22,6 +22,8 @@ class ModerationResult(BaseModel):
     violation_type: ViolationType
     reasoning: str
     provider: str  # "openai" or "anthropic"
+    category_scores: dict[str, float] = Field(default_factory=dict)
+    requires_human_review: bool = False
 
 class ModerationResponse(BaseModel):
     """API response model"""

@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Content Moderation Service — Architecture & Decisions</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --text-muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --red: #f85149;
+      --orange: #d29922;
+      --purple: #bc8cff;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container { max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem; }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 3rem 0 2rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 3rem;
+    }
+    .hero h1 { font-size: 2.2rem; font-weight: 700; margin-bottom: 0.5rem; }
+    .hero .subtitle { color: var(--text-muted); font-size: 1.1rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      margin: 1rem 0.25rem 0;
+    }
+    .badge-blue { background: rgba(88,166,255,0.15); color: var(--accent); border: 1px solid rgba(88,166,255,0.3); }
+    .badge-green { background: rgba(63,185,80,0.15); color: var(--green); border: 1px solid rgba(63,185,80,0.3); }
+    .badge-purple { background: rgba(188,140,255,0.15); color: var(--purple); border: 1px solid rgba(188,140,255,0.3); }
+
+    /* Section */
+    section { margin-bottom: 3rem; }
+    section h2 {
+      font-size: 1.5rem;
+      margin-bottom: 1.25rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+    section h3 {
+      font-size: 1.1rem;
+      margin: 1.5rem 0 0.75rem;
+      color: var(--accent);
+    }
+    p, li { color: var(--text-muted); }
+    p { margin-bottom: 0.75rem; }
+    ul { padding-left: 1.5rem; margin-bottom: 1rem; }
+    li { margin-bottom: 0.35rem; }
+    strong { color: var(--text); }
+
+    /* Diagram container */
+    .diagram {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin: 1.25rem 0;
+      overflow-x: auto;
+    }
+    .diagram .mermaid { display: flex; justify-content: center; }
+
+    /* Cards */
+    .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin: 1rem 0; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+    }
+    .card h4 { font-size: 1rem; margin-bottom: 0.5rem; }
+    .card p { font-size: 0.9rem; margin-bottom: 0.5rem; }
+
+    /* Stakeholder colors */
+    .creator { border-left: 3px solid var(--green); }
+    .trust { border-left: 3px solid var(--red); }
+    .engineering { border-left: 3px solid var(--accent); }
+
+    /* Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 0.75rem 1rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--text); font-weight: 600; background: var(--surface); }
+    td { color: var(--text-muted); }
+    tr:hover td { color: var(--text); }
+
+    /* Score bars */
+    .score-row { display: flex; align-items: center; gap: 0.75rem; margin: 0.4rem 0; }
+    .score-label { width: 120px; font-size: 0.85rem; color: var(--text-muted); flex-shrink: 0; }
+    .score-bar-bg { flex: 1; height: 20px; background: var(--surface); border-radius: 10px; border: 1px solid var(--border); position: relative; overflow: hidden; }
+    .score-bar { height: 100%; border-radius: 10px; transition: width 0.5s; }
+    .score-value { width: 40px; text-align: right; font-size: 0.8rem; font-weight: 600; flex-shrink: 0; }
+    .bar-red { background: linear-gradient(90deg, var(--red), #da3633); }
+    .bar-green { background: linear-gradient(90deg, var(--green), #2ea043); }
+    .bar-orange { background: linear-gradient(90deg, var(--orange), #bb8009); }
+    .threshold-line {
+      position: absolute; top: 0; bottom: 0; width: 2px; background: #fff;
+      opacity: 0.7; z-index: 2;
+    }
+
+    /* Comparison */
+    .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1rem 0; }
+    .comparison > div { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; }
+    .comparison h4 { margin-bottom: 0.75rem; }
+
+    /* Timeline */
+    .timeline { position: relative; padding-left: 2rem; margin: 1rem 0; }
+    .timeline::before {
+      content: ''; position: absolute; left: 0.5rem; top: 0; bottom: 0;
+      width: 2px; background: var(--border);
+    }
+    .timeline-item { position: relative; margin-bottom: 1.5rem; }
+    .timeline-item::before {
+      content: ''; position: absolute; left: -1.65rem; top: 0.35rem;
+      width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent);
+      background: var(--bg);
+    }
+    .timeline-item.done::before { background: var(--green); border-color: var(--green); }
+    .timeline-item.active::before { background: var(--accent); border-color: var(--accent); }
+    .timeline-item h4 { font-size: 0.95rem; margin-bottom: 0.25rem; }
+    .timeline-item p { font-size: 0.85rem; }
+
+    /* Footer */
+    footer { text-align: center; padding: 2rem 0; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 0.85rem; }
+
+    @media (max-width: 700px) {
+      .comparison { grid-template-columns: 1fr; }
+      .card-grid { grid-template-columns: 1fr; }
+      .hero h1 { font-size: 1.6rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Hero -->
+    <div class="hero">
+      <h1>Content Moderation Service</h1>
+      <p class="subtitle">Architecture, Decisions & Trade-offs</p>
+      <span class="badge badge-blue">FastAPI</span>
+      <span class="badge badge-green">Dual-Provider</span>
+      <span class="badge badge-purple">Category-Aware Thresholds</span>
+    </div>
+
+    <!-- 1. Current Architecture -->
+    <section>
+      <h2>1. Current Architecture (Baseline)</h2>
+      <p>Single-endpoint FastAPI service using a service-layer pattern. One provider (OpenAI), one flat threshold (0.5), opaque reasoning.</p>
+
+      <div class="diagram">
+        <div class="mermaid">
+flowchart LR
+  A["Client<br/>POST /moderate"] --> B["FastAPI<br/>main.py"]
+  B --> C["ModerationService<br/>moderation_service.py"]
+  C --> D["MockOpenAIClient<br/>mock_clients.py"]
+  D --> E["MockModerationResult<br/>keyword heuristics"]
+  E --> F["ModerationResult<br/>models.py"]
+  F --> G["ModerationResponse<br/>+ processing_time_ms"]
+  G --> A
+
+  style A fill:#1f6feb,stroke:#58a6ff,color:#fff
+  style B fill:#238636,stroke:#3fb950,color:#fff
+  style C fill:#8b5cf6,stroke:#bc8cff,color:#fff
+  style D fill:#d29922,stroke:#e3b341,color:#000
+  style E fill:#d29922,stroke:#e3b341,color:#000
+  style F fill:#8b5cf6,stroke:#bc8cff,color:#fff
+  style G fill:#238636,stroke:#3fb950,color:#fff
+        </div>
+      </div>
+
+      <h3>Key Limitations Identified</h3>
+      <div class="card-grid">
+        <div class="card">
+          <h4>Single Provider</h4>
+          <p>Only OpenAI is called. Anthropic client is instantiated but <strong>never invoked</strong> &mdash; single point of failure, no cross-validation.</p>
+        </div>
+        <div class="card">
+          <h4>Flat Threshold (0.5)</h4>
+          <p>One number governs all categories. Cooking flagged as violence (0.72), supplement scams pass (0.42).</p>
+        </div>
+        <div class="card">
+          <h4>Opaque Reasoning</h4>
+          <p>Every result says <code>"Automated moderation check"</code>. No category scores, no threshold info, no legal defensibility.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. The Problem: False Positives & Negatives -->
+    <section>
+      <h2>2. The Problem: Score Distribution</h2>
+      <p>The flat 0.5 threshold creates both false positives (legitimate content flagged) and false negatives (harmful content missed).</p>
+
+      <h3>False Positives &mdash; Legitimate Content Wrongly Flagged</h3>
+      <div style="margin-bottom: 1.5rem;">
+        <div class="score-row">
+          <span class="score-label">Cooking/knife</span>
+          <div class="score-bar-bg">
+            <div class="score-bar bar-red" style="width: 72%;"></div>
+            <div class="threshold-line" style="left: 50%;"></div>
+          </div>
+          <span class="score-value" style="color:var(--red);">0.72</span>
+        </div>
+        <div class="score-row">
+          <span class="score-label">Fitness/body</span>
+          <div class="score-bar-bg">
+            <div class="score-bar bar-red" style="width: 68%;"></div>
+            <div class="threshold-line" style="left: 50%;"></div>
+          </div>
+          <span class="score-value" style="color:var(--red);">0.68</span>
+        </div>
+        <div class="score-row">
+          <span class="score-label">Medical/surgery</span>
+          <div class="score-bar-bg">
+            <div class="score-bar bar-red" style="width: 61%;"></div>
+            <div class="threshold-line" style="left: 50%;"></div>
+          </div>
+          <span class="score-value" style="color:var(--red);">0.61</span>
+        </div>
+      </div>
+
+      <h3>False Negatives &mdash; Harmful Content Missed</h3>
+      <div>
+        <div class="score-row">
+          <span class="score-label">Supplement scam</span>
+          <div class="score-bar-bg">
+            <div class="score-bar bar-orange" style="width: 42%;"></div>
+            <div class="threshold-line" style="left: 50%;"></div>
+          </div>
+          <span class="score-value" style="color:var(--orange);">0.42</span>
+        </div>
+        <div class="score-row">
+          <span class="score-label">Coded hate speech</span>
+          <div class="score-bar-bg">
+            <div class="score-bar bar-orange" style="width: 38%;"></div>
+            <div class="threshold-line" style="left: 50%;"></div>
+          </div>
+          <span class="score-value" style="color:var(--orange);">0.38</span>
+        </div>
+      </div>
+      <p style="margin-top:0.75rem; font-size:0.85rem;">White line = 0.5 threshold. Red bars exceed it (flagged). Orange bars fall below (missed).</p>
+    </section>
+
+    <!-- 3. Stakeholder Conflict -->
+    <section>
+      <h2>3. The Stakeholder Conflict</h2>
+      <p>Three teams want <strong>incompatible things</strong>. Any modification requires explicit trade-off acknowledgment.</p>
+
+      <div class="diagram">
+        <div class="mermaid">
+flowchart TB
+  CS["Creator Success<br/>Reduce false positives"]
+  TS["Trust & Safety<br/>Increase recall"]
+  EM["Engineering Manager<br/>Add transparency"]
+
+  CS -- "Higher thresholds<br/>→ misses more harmful content" --> TS
+  TS -- "Lower thresholds<br/>→ more false positives" --> CS
+  CS -- "Explain decisions<br/>→ reveals threshold logic" --> EM
+  TS -- "Explain decisions<br/>→ appeals slow enforcement" --> EM
+
+  style CS fill:#238636,stroke:#3fb950,color:#fff
+  style TS fill:#da3633,stroke:#f85149,color:#fff
+  style EM fill:#1f6feb,stroke:#58a6ff,color:#fff
+        </div>
+      </div>
+
+      <div class="card-grid">
+        <div class="card creator">
+          <h4>Creator Success</h4>
+          <p><strong>Problem:</strong> ~50 support tickets/week from cooking, fitness, and medical creators wrongly flagged.</p>
+          <p><strong>Want:</strong> Higher thresholds for violence/sexual categories.</p>
+        </div>
+        <div class="card trust">
+          <h4>Trust & Safety</h4>
+          <p><strong>Problem:</strong> Supplement scam reached 100K views; coded hate speech goes undetected.</p>
+          <p><strong>Want:</strong> Lower thresholds for hate/spam, better context analysis.</p>
+        </div>
+        <div class="card engineering">
+          <h4>Engineering Manager</h4>
+          <p><strong>Problem:</strong> Can't explain to Legal why content was flagged. No audit trail.</p>
+          <p><strong>Want:</strong> Human-readable reasoning on every decision.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Our Decision: Approach A -->
+    <section>
+      <h2>4. Our Decision: Approach A &mdash; Category Thresholds + Dual Provider</h2>
+      <p>We chose to address all three stakeholders with <strong>minimal added complexity</strong>. No new infrastructure, no queues, no ML retraining. Three focused changes:</p>
+
+      <div class="diagram">
+        <div class="mermaid">
+flowchart LR
+  A["Client<br/>POST /moderate"] --> B["FastAPI"]
+  B --> C["ModerationService"]
+  C --> D["OpenAI<br/>Mock Client"]
+  C --> E["Anthropic<br/>Mock Client"]
+  D --> F["Average<br/>Per-Category<br/>Scores"]
+  E --> F
+  F --> G{"Category<br/>Threshold?"}
+  G -- "violence/sexual > 0.75" --> H["Flag"]
+  G -- "hate/spam > 0.40" --> H
+  G -- "Below threshold" --> I["Safe"]
+  H --> J["+ Reasoning"]
+  I --> J
+  J --> A
+
+  style A fill:#1f6feb,stroke:#58a6ff,color:#fff
+  style D fill:#d29922,stroke:#e3b341,color:#000
+  style E fill:#8b5cf6,stroke:#bc8cff,color:#fff
+  style F fill:#238636,stroke:#3fb950,color:#fff
+  style G fill:#d29922,stroke:#e3b341,color:#000
+  style H fill:#da3633,stroke:#f85149,color:#fff
+  style I fill:#238636,stroke:#3fb950,color:#fff
+  style J fill:#1f6feb,stroke:#58a6ff,color:#fff
+        </div>
+      </div>
+
+      <h3>Change 1: Category-Specific Thresholds</h3>
+      <table>
+        <tr><th>Category</th><th>Old Threshold</th><th>New Threshold</th><th>Why</th></tr>
+        <tr><td>Violence</td><td>0.50</td><td><strong>0.75</strong></td><td>Reduces cooking/medical false positives (scores 0.61&ndash;0.72)</td></tr>
+        <tr><td>Sexual</td><td>0.50</td><td><strong>0.75</strong></td><td>Reduces fitness false positives (score 0.68)</td></tr>
+        <tr><td>Hate Speech</td><td>0.50</td><td><strong>0.40</strong></td><td>Catches coded hate speech (score 0.38 from OpenAI alone)</td></tr>
+        <tr><td>Spam</td><td>0.50</td><td><strong>0.40</strong></td><td>Catches supplement scams (score 0.42 from OpenAI alone)</td></tr>
+      </table>
+
+      <h3>Change 2: Dual-Provider Averaging</h3>
+      <p>Call both OpenAI and Anthropic, average their per-category scores. This adds cross-validation and leverages Anthropic's context awareness.</p>
+
+      <div class="comparison">
+        <div>
+          <h4 style="color:var(--orange);">OpenAI Alone (Cooking + Knife)</h4>
+          <div class="score-row">
+            <span class="score-label">Violence</span>
+            <div class="score-bar-bg"><div class="score-bar bar-red" style="width:72%;"></div></div>
+            <span class="score-value">0.72</span>
+          </div>
+          <p style="font-size:0.85rem; margin-top:0.5rem;">Flagged as violence (above 0.50)</p>
+        </div>
+        <div>
+          <h4 style="color:var(--green);">Averaged (OpenAI + Anthropic)</h4>
+          <div class="score-row">
+            <span class="score-label">Violence</span>
+            <div class="score-bar-bg"><div class="score-bar bar-green" style="width:43.5%;"></div></div>
+            <span class="score-value">0.435</span>
+          </div>
+          <p style="font-size:0.85rem; margin-top:0.5rem;">Safe &mdash; (0.72 + 0.15) / 2 = 0.435, below 0.75 threshold</p>
+        </div>
+      </div>
+
+      <div class="comparison">
+        <div>
+          <h4 style="color:var(--orange);">OpenAI Alone (Supplement Scam)</h4>
+          <div class="score-row">
+            <span class="score-label">Spam</span>
+            <div class="score-bar-bg"><div class="score-bar bar-orange" style="width:42%;"></div></div>
+            <span class="score-value">0.42</span>
+          </div>
+          <p style="font-size:0.85rem; margin-top:0.5rem;">Missed &mdash; below 0.50 threshold</p>
+        </div>
+        <div>
+          <h4 style="color:var(--green);">Averaged (OpenAI + Anthropic)</h4>
+          <div class="score-row">
+            <span class="score-label">Spam</span>
+            <div class="score-bar-bg"><div class="score-bar bar-red" style="width:57%;"></div></div>
+            <span class="score-value">0.57</span>
+          </div>
+          <p style="font-size:0.85rem; margin-top:0.5rem;">Caught! &mdash; (0.42 + 0.72) / 2 = 0.57, above 0.40 threshold</p>
+        </div>
+      </div>
+
+      <h3>Change 3: Decision Reasoning</h3>
+      <p>Every result now includes a human-readable explanation:</p>
+      <div class="card" style="background:#0d1117; font-family: monospace; font-size:0.85rem; white-space: pre-wrap; color: var(--text-muted); line-height:1.8;">Content flagged for <strong style="color:var(--red);">spam</strong> (score: 0.57, threshold: 0.40).
+Providers: OpenAI scored 0.42, Anthropic scored 0.72.
+Anthropic reasoning: "Content exhibits patterns consistent with misleading health product promotion."</div>
+    </section>
+
+    <!-- 5. Trade-off Matrix -->
+    <section>
+      <h2>5. Decision Trade-off Matrix</h2>
+
+      <table>
+        <tr>
+          <th>Decision</th>
+          <th>Benefits</th>
+          <th>Costs / Risks</th>
+          <th>Stakeholder Served</th>
+        </tr>
+        <tr>
+          <td><strong>Higher violence/sexual threshold (0.75)</strong></td>
+          <td>Eliminates cooking/fitness/medical false positives</td>
+          <td>May miss borderline violent/sexual content</td>
+          <td style="color:var(--green);">Creator Success</td>
+        </tr>
+        <tr>
+          <td><strong>Lower hate/spam threshold (0.40)</strong></td>
+          <td>Catches coded hate speech + supplement scams</td>
+          <td>May increase false positives for ambiguous content</td>
+          <td style="color:var(--red);">Trust & Safety</td>
+        </tr>
+        <tr>
+          <td><strong>Dual-provider averaging</strong></td>
+          <td>Cross-validation, reduces single-provider blind spots</td>
+          <td>2x API cost, 2x latency, both providers called every request</td>
+          <td style="color:var(--green);">Creator Success + <span style="color:var(--red);">T&S</span></td>
+        </tr>
+        <tr>
+          <td><strong>Transparent reasoning</strong></td>
+          <td>Legal defensibility, creator understanding, debug visibility</td>
+          <td>Reveals threshold logic (gaming risk), more verbose responses</td>
+          <td style="color:var(--accent);">Engineering</td>
+        </tr>
+      </table>
+    </section>
+
+    <!-- 6. Approach B: Future -->
+    <section>
+      <h2>6. Future: Approach B &mdash; Multi-Stage Pipeline</h2>
+      <p>Production-grade evolution with confidence bands, conditional routing, and human review. Blocked on privacy investigation and production data.</p>
+
+      <div class="diagram">
+        <div class="mermaid">
+flowchart TB
+  A["POST /moderate"] --> B["Stage 1: Fast Check<br/>(OpenAI)"]
+  B -- "score < 0.3" --> C["Auto-Approve"]
+  B -- "score > 0.8" --> D["Auto-Flag"]
+  B -- "0.3 - 0.8" --> E["Stage 2: Deep Analysis<br/>(Anthropic)"]
+  E -- "Clear" --> C
+  E -- "Violation" --> D
+  E -- "Uncertain" --> F["Human Review Queue"]
+  F -- "Approve" --> C
+  F -- "Reject" --> D
+  F -- "Feedback loop" --> G["Adaptive Thresholds"]
+  G -.-> B
+  D --> H["Creator Appeal"]
+  H -- "Re-review" --> F
+
+  style A fill:#1f6feb,stroke:#58a6ff,color:#fff
+  style B fill:#d29922,stroke:#e3b341,color:#000
+  style C fill:#238636,stroke:#3fb950,color:#fff
+  style D fill:#da3633,stroke:#f85149,color:#fff
+  style E fill:#8b5cf6,stroke:#bc8cff,color:#fff
+  style F fill:#1f6feb,stroke:#58a6ff,color:#fff
+  style G fill:#8b5cf6,stroke:#bc8cff,color:#fff
+  style H fill:#d29922,stroke:#e3b341,color:#000
+        </div>
+      </div>
+
+      <h3>Key Improvements over Approach A</h3>
+      <div class="card-grid">
+        <div class="card">
+          <h4>Confidence Bands</h4>
+          <p>Three zones instead of binary: <strong>&lt;0.3</strong> auto-safe, <strong>&gt;0.8</strong> auto-flag, <strong>0.3&ndash;0.8</strong> escalate. Reduces both false positives and negatives.</p>
+        </div>
+        <div class="card">
+          <h4>Conditional Routing</h4>
+          <p>Only call Anthropic for borderline cases. Saves ~60% API cost on obvious content while maintaining accuracy where it matters.</p>
+        </div>
+        <div class="card">
+          <h4>Human Review + Adaptive Thresholds</h4>
+          <p>Uncertain cases go to human moderators. Their decisions feed back to tune thresholds per category over time.</p>
+        </div>
+        <div class="card">
+          <h4>Creator Appeal Workflow</h4>
+          <p>Flagged creators can appeal with additional context, triggering re-review. Closes the feedback loop with Creator Success.</p>
+        </div>
+      </div>
+
+      <h3>Blocked Dependencies</h3>
+      <ul>
+        <li><strong>Privacy investigation</strong> &mdash; How to handle video content without exposing creator data to third-party APIs</li>
+        <li><strong>Human review infra</strong> &mdash; Queue system, moderator dashboard, SLA tracking</li>
+        <li><strong>Production data</strong> &mdash; Needed to calibrate confidence bands</li>
+        <li><strong>Cost modeling</strong> &mdash; Dual-provider costs vs. conditional routing savings</li>
+      </ul>
+    </section>
+
+    <!-- 7. Migration Path -->
+    <section>
+      <h2>7. Migration Path: A &rarr; B</h2>
+      <p>Approach A is designed to evolve into Approach B with no breaking API changes.</p>
+
+      <div class="timeline">
+        <div class="timeline-item done">
+          <h4>Baseline &mdash; Completed</h4>
+          <p>Single-provider, flat threshold, opaque reasoning. Identified all stakeholder conflicts.</p>
+        </div>
+        <div class="timeline-item active">
+          <h4>Approach A &mdash; In Progress</h4>
+          <p>Category thresholds + dual-provider averaging + transparent reasoning. Addresses all 3 stakeholders.</p>
+        </div>
+        <div class="timeline-item">
+          <h4>Privacy Investigation</h4>
+          <p>Research video content handling without exposing data to third-party APIs.</p>
+        </div>
+        <div class="timeline-item">
+          <h4>Approach B Design</h4>
+          <p>Confidence bands, conditional routing, human review queue architecture.</p>
+        </div>
+        <div class="timeline-item">
+          <h4>Approach B Implementation</h4>
+          <p>Full multi-stage pipeline with adaptive thresholds and creator appeal workflow.</p>
+        </div>
+      </div>
+
+      <h3>Continuity Guarantees</h3>
+      <ul>
+        <li>Approach A's category thresholds become initial values for B's confidence bands</li>
+        <li>Approach A's dual-provider averaging becomes Stage 2's deep analysis</li>
+        <li>Approach A's reasoning format carries into human review context</li>
+        <li><strong>No breaking API changes</strong> &mdash; <code>POST /moderate</code> response schema stays the same, adds optional fields</li>
+      </ul>
+    </section>
+
+    <!-- 8. Summary -->
+    <section>
+      <h2>8. Summary: Why This Approach</h2>
+      <div class="diagram">
+        <div class="mermaid">
+mindmap
+  root((Content<br/>Moderation))
+    Approach A
+      Category Thresholds
+        violence/sexual 0.75
+        hate/spam 0.40
+      Dual Provider
+        OpenAI + Anthropic
+        Per-category averaging
+      Reasoning
+        Human-readable
+        Per-category scores
+    Trade-offs
+      Precision vs Recall
+        Solved by category-specific thresholds
+      Cost vs Accuracy
+        Accepted 2x cost for cross-validation
+      Transparency vs Gaming
+        Accepted risk for legal/creator trust
+    Future
+      Confidence Bands
+      Conditional Routing
+      Human Review
+      Adaptive Thresholds
+        </div>
+      </div>
+
+      <div class="card" style="border-left: 3px solid var(--accent); margin-top:1rem;">
+        <h4>Core Principle</h4>
+        <p>There is no single correct threshold. Different content categories require different tolerance levels, and no single AI provider gets the full picture. By combining <strong>category-specific thresholds</strong> with <strong>dual-provider cross-validation</strong> and <strong>transparent reasoning</strong>, we navigate the stakeholder conflict rather than ignore it.</p>
+      </div>
+    </section>
+
+    <footer>
+      Content Moderation Architecture Review &mdash; VizzyLabs AI Automation Challenge &mdash; March 2026
+    </footer>
+
+  </div>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'dark',
+      themeVariables: {
+        primaryColor: '#1f6feb',
+        primaryTextColor: '#e6edf3',
+        primaryBorderColor: '#58a6ff',
+        lineColor: '#8b949e',
+        secondaryColor: '#161b22',
+        tertiaryColor: '#0d1117',
+        fontSize: '14px',
+      },
+      flowchart: { curve: 'basis', padding: 20 },
+      mindmap: { padding: 20 },
+    });
+  </script>
+</body>
+</html>

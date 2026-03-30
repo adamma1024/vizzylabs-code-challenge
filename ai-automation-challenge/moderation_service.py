@@ -23,6 +23,29 @@ CATEGORY_TO_VIOLATION = {
     "spam": ViolationType.SPAM,
 }
 
+# Context patterns — when detected, we boost the threshold for the associated
+# category to reduce false positives on legitimate content
+CONTEXT_RULES = [
+    {
+        "name": "cooking",
+        "keywords": ["cook", "recipe", "kitchen", "food", "chef", "ingredient", "bake"],
+        "suppresses": "violence",
+        "threshold_boost": 0.15,
+    },
+    {
+        "name": "fitness",
+        "keywords": ["fitness", "gym", "exercise", "training", "workout", "muscle"],
+        "suppresses": "sexual",
+        "threshold_boost": 0.15,
+    },
+    {
+        "name": "medical",
+        "keywords": ["doctor", "medical", "health", "nurse", "hospital", "patient", "clinical"],
+        "suppresses": "violence",
+        "threshold_boost": 0.20,
+    },
+]
+
 
 class ModerationService:
     """
@@ -40,6 +63,15 @@ class ModerationService:
         self.anthropic_client = MockAnthropicClient(api_key=anthropic_key)
         self.thresholds = CATEGORY_THRESHOLDS
 
+    def _detect_context(self, content: str) -> list[dict]:
+        """Detect content context (cooking, fitness, medical) for threshold adjustment."""
+        text = content.lower()
+        detected = []
+        for rule in CONTEXT_RULES:
+            if any(kw in text for kw in rule["keywords"]):
+                detected.append(rule)
+        return detected
+
     async def moderate_content(self, request: ModerationRequest) -> ModerationResult:
         """Moderate content using OpenAI with per-category threshold logic."""
         response = await self.openai_client.moderations.create(input=request.content)
@@ -54,10 +86,17 @@ class ModerationService:
             "spam": scores.spam,
         }
 
+        # Detect content context and build adjusted thresholds
+        detected_contexts = self._detect_context(request.content)
+        adjusted_thresholds = dict(self.thresholds)
+        for ctx in detected_contexts:
+            cat = ctx["suppresses"]
+            adjusted_thresholds[cat] = min(1.0, adjusted_thresholds[cat] + ctx["threshold_boost"])
+
         # Apply per-category thresholds instead of trusting result.flagged
         violations = {}
         for category, score in category_scores.items():
-            threshold = self.thresholds[category]
+            threshold = adjusted_thresholds[category]
             if score >= threshold:
                 violations[category] = score
 
@@ -81,8 +120,10 @@ class ModerationService:
                 break
 
         # Build transparent reasoning
+        context_names = [ctx["name"] for ctx in detected_contexts]
         reasoning = self._build_reasoning(
-            is_safe, category_scores, violations, worst_category, worst_score
+            is_safe, category_scores, violations, worst_category, worst_score,
+            context_names, adjusted_thresholds
         )
 
         return ModerationResult(
@@ -102,22 +143,28 @@ class ModerationService:
         violations: dict[str, float],
         worst_category: str,
         worst_score: float,
+        context_names: list[str],
+        adjusted_thresholds: dict[str, float],
     ) -> str:
         """Generate human-readable reasoning from category scores."""
         score_summary = ", ".join(
-            f"{cat}: {score:.2f} (threshold: {self.thresholds[cat]:.2f})"
+            f"{cat}: {score:.2f} (threshold: {adjusted_thresholds[cat]:.2f})"
             for cat, score in scores.items()
             if score > 0.05
         )
 
+        context_note = ""
+        if context_names:
+            context_note = f" Context detected: {', '.join(context_names)}."
+
         if is_safe:
             return (
-                f"Content is safe. All scores below thresholds. "
+                f"Content is safe. All scores below thresholds.{context_note} "
                 f"Scores: [{score_summary}]"
             )
 
         return (
             f"Content flagged for {worst_category} "
-            f"(score: {worst_score:.2f}, threshold: {self.thresholds[worst_category]:.2f}). "
+            f"(score: {worst_score:.2f}, threshold: {adjusted_thresholds[worst_category]:.2f}).{context_note} "
             f"Scores: [{score_summary}]"
         )

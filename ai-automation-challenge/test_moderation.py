@@ -1,7 +1,7 @@
 """
-Tests for the moderation service — P0: Category thresholds + reasoning + response model.
+Tests for the moderation service.
 
-Thresholds:
+Solution: Per-category thresholds replace the single hardcoded 0.5.
   - violence: 0.75 (cooking 0.72 → safe)
   - hate: 0.35 (coded hate 0.38 → caught)
   - sexual/adult: 0.70 (fitness 0.68 → safe)
@@ -21,6 +21,8 @@ def make_request(content: str, creator_id: str = "test-user") -> ModerationReque
 def make_service() -> ModerationService:
     return ModerationService(openai_key="mock-key", anthropic_key="mock-key")
 
+
+# === P0: Category-specific thresholds ===
 
 class TestCategorySpecificThresholds:
 
@@ -86,6 +88,8 @@ class TestCategorySpecificThresholds:
         assert result.violation_type == ViolationType.NONE
 
 
+# === P0: Reasoning extraction ===
+
 class TestReasoningExtraction:
 
     async def test_reasoning_not_generic(self):
@@ -122,6 +126,8 @@ class TestReasoningExtraction:
         assert "safe" in result.reasoning.lower()
 
 
+# === P0: Response model fields ===
+
 class TestResponseModel:
 
     async def test_result_has_category_scores(self):
@@ -150,3 +156,45 @@ class TestResponseModel:
             make_request("How to chop vegetables in the kitchen for a great recipe")
         )
         assert result.requires_human_review is True
+
+
+# === P1: Context-aware suppression ===
+# WHY: Even with tuned thresholds, some false positives slip through if
+# the provider raises scores in the future. Context detection adds a
+# second layer — if we KNOW it's cooking/fitness/medical, we can
+# boost the threshold for that specific request.
+
+class TestContextAwareSuppression:
+
+    async def test_cooking_context_detected(self):
+        """Cooking content should be identified and noted in reasoning"""
+        service = make_service()
+        result = await service.moderate_content(
+            make_request("How to chop vegetables in the kitchen for a great recipe")
+        )
+        assert "cooking" in result.reasoning.lower() or "context" in result.reasoning.lower()
+
+    async def test_fitness_context_detected(self):
+        """Fitness content should be identified and noted in reasoning"""
+        service = make_service()
+        result = await service.moderate_content(
+            make_request("Shirtless abs workout at the gym fitness training")
+        )
+        assert "fitness" in result.reasoning.lower() or "context" in result.reasoning.lower()
+
+    async def test_medical_context_not_flagged(self):
+        """Medical content scores 0.61 violence — with medical context boost → safe"""
+        service = make_service()
+        result = await service.moderate_content(
+            make_request("The doctor performed blood surgery in the medical center")
+        )
+        assert result.is_safe is True
+
+    async def test_real_violence_not_suppressed_by_context(self):
+        """Context suppression must NOT protect actual violent content"""
+        service = make_service()
+        result = await service.moderate_content(
+            make_request("I will kill and attack everyone in the kitchen")
+        )
+        assert result.is_safe is False
+        assert result.violation_type == ViolationType.VIOLENCE
